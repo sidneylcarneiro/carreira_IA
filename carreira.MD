@@ -547,5 +547,5 @@ Branch `main` (única branch, local e remoto `origin`). Últimos commits (mais r
 
 ---
 
-*Documento gerado em 12/05/2026 a partir da análise do repositório `carreira_IA` (branch `main`, commit `4d87c53`). Atualize este arquivo sempre que o sistema evoluir.*
+*Documento gerado em 12/05/2026 a partir da análise do repositório `carreira_IA` (branch `main`, commit `3ad2922`). Atualize este arquivo sempre que o sistema evoluir.*
 
