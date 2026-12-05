@@ -1,27 +1,15 @@
 """Rotas de gestão da conta: perfil, assinatura/saldo e segurança."""
-import os
 
 from fastapi import APIRouter, Request, Depends, Form
 from fastapi.responses import HTMLResponse, RedirectResponse
-from jinja2 import Environment, FileSystemLoader
 from sqlalchemy.orm import Session
 
 from .. import models
 from ..dependencies import get_current_user, get_db
+from ..template_utils import render
 from .auth import pwd_context
 
 router = APIRouter()
-
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TEMPLATES_DIR = os.path.join(BASE_DIR, "templates")
-
-env = Environment(loader=FileSystemLoader(TEMPLATES_DIR))
-
-
-def render(template_name: str, request: Request, **context) -> HTMLResponse:
-    template = env.get_template(template_name)
-    context.setdefault("request", request)
-    return template.render(**context)
 
 
 @router.get("/perfil", response_class=HTMLResponse)

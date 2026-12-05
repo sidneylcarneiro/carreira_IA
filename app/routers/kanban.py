@@ -5,22 +5,15 @@ O quadro começa vazio: uma vaga só entra no Kanban quando o usuário clica em
 das 4 etapas (candidatado, entrevista, nao_selecionado, contratado). Remover do
 quadro apenas limpa o status_kanban (a vaga continua no Dashboard).
 """
-import os
-
 from fastapi import APIRouter, Request, Depends, Form, HTTPException
 from fastapi.responses import HTMLResponse, PlainTextResponse
-from jinja2 import Environment, FileSystemLoader
 from sqlalchemy.orm import Session
 
 from ..dependencies import get_current_user, get_db
 from .. import models
+from ..template_utils import render
 
 router = APIRouter()
-
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TEMPLATES_DIR = os.path.join(BASE_DIR, "templates")
-
-env = Environment(loader=FileSystemLoader(TEMPLATES_DIR))
 
 # Ordem e rótulos das etapas do Kanban.
 ETAPAS = ["candidatado", "entrevista", "nao_selecionado", "contratado"]
@@ -38,12 +31,6 @@ ETAPAS_COR = {
     "nao_selecionado": "bg-red-100 text-red-700",
     "contratado": "bg-green-100 text-green-700",
 }
-
-
-def render(template_name: str, request: Request, **context) -> HTMLResponse:
-    template = env.get_template(template_name)
-    context.setdefault("request", request)
-    return template.render(**context)
 
 
 def _badge_html(status: str, vaga_id: int) -> str:

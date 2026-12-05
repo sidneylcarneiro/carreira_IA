@@ -4,7 +4,6 @@ from fastapi import FastAPI, Request, Form, Depends, UploadFile, File, HTTPExcep
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from starlette.middleware.sessions import SessionMiddleware
-from jinja2 import Environment, FileSystemLoader
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -16,6 +15,7 @@ from app.services.scraper_service import extrair_texto_da_url, ScraperError
 from app.services.file_service import extrair_texto_de_arquivo
 from app.services import pdf_service
 from app.routers import auth, perfil, kanban
+from app.template_utils import render
 
 logger = logging.getLogger(__name__)
 
@@ -34,13 +34,12 @@ app.add_middleware(
 # Definindo caminhos absolutos para evitar erros de diretório no Docker
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
-TEMPLATES_DIR = os.path.join(BASE_DIR, "templates")
 
 # Montando a pasta static (para CSS customizado, JS extra, imagens, etc.)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
-# Configurando o Jinja2 para renderizar templates
-env = Environment(loader=FileSystemLoader(TEMPLATES_DIR))
+# O Jinja2 (env + helper render) é configurado de forma centralizada em
+# app/template_utils.py (com autoescape habilitado contra XSS).
 
 # Registrando as rotas de autenticação
 app.include_router(auth.router)
@@ -68,11 +67,6 @@ def startup():
             "e processos (cookies antigos ficam inválidos quando o secret muda)."
         )
 
-
-def render(template_name: str, request: Request, **context):
-    template = env.get_template(template_name)
-    context.setdefault("request", request)
-    return template.render(**context)
 
 @app.get("/", response_class=HTMLResponse)
 async def read_root(request: Request, usuario=Depends(get_current_user)):

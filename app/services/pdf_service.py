@@ -4,21 +4,13 @@ Gera PDFs separados para o Currículo Adaptado e para a Carta de Apresentação,
 renderizando templates Jinja2 (em app/templates/pdf/) e convertendo o HTML para
 bytes PDF usando o WeasyPrint.
 """
-import os
 import re
 import unicodedata
 from datetime import date
 
-from jinja2 import Environment, FileSystemLoader
 from weasyprint import HTML
 
-TEMPLATES_PDF_DIR = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "templates",
-    "pdf",
-)
-
-_env = Environment(loader=FileSystemLoader(TEMPLATES_PDF_DIR))
+from ..template_utils import jinja_env
 
 
 def _slugify(texto: str, default: str = "documento") -> str:
@@ -56,14 +48,14 @@ def _paragrafos(texto: str):
 
 def gerar_pdf_curriculo(curriculo_json: dict, usuario, vaga_data: dict) -> bytes:
     """Renderiza o template do currículo adaptado e retorna os bytes do PDF."""
-    template = _env.get_template("curriculo_pdf.html")
+    template = jinja_env.get_template("pdf/curriculo_pdf.html")
     html = template.render(dados=curriculo_json or {})
     return HTML(string=html).write_pdf()
 
 
 def gerar_pdf_carta(carta_texto: str, usuario, vaga_data: dict) -> bytes:
     """Renderiza o template da carta de apresentação e retorna os bytes do PDF."""
-    template = _env.get_template("carta_pdf.html")
+    template = jinja_env.get_template("pdf/carta_pdf.html")
     vaga = ((vaga_data or {}).get("vaga")) or {}
     data_atual = date.today().strftime("%d/%m/%Y")
     html = template.render(

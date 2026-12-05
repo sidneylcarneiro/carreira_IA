@@ -1,5 +1,4 @@
 """Rotas de autenticação: cadastro, login, logout e (estrutural) Google OAuth."""
-import os
 import logging
 
 from fastapi import APIRouter, Request, Depends, Form
@@ -13,25 +12,13 @@ from authlib.integrations.base_client.errors import MismatchingStateError
 from ..dependencies import get_db
 from ..config import settings
 from .. import models
+from ..template_utils import render
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TEMPLATES_DIR = os.path.join(BASE_DIR, "templates")
-
-from jinja2 import Environment, FileSystemLoader  # noqa: E402
-env = Environment(loader=FileSystemLoader(TEMPLATES_DIR))
-
-
-def render(template_name: str, request: Request, **context) -> HTMLResponse:
-    template = env.get_template(template_name)
-    context.setdefault("request", request)
-    return template.render(**context)
-
 
 # --- Google OAuth (login social) ---
 CONF_URL = "https://accounts.google.com/.well-known/openid-configuration"
@@ -134,6 +121,17 @@ async def login_google(request: Request):
         redirect_uri = f"{settings.OAUTH_REDIRECT_BASE_URL.rstrip('/')}/auth/google"
     else:
         redirect_uri = str(request.url_for("auth_google"))
+
+    # Em "Erro 400: redirect_uri_mismatch", o Google rejeita ANTES do callback chegar aqui.
+    # Esse log mostra exatamente qual URI está sendo enviada — ela deve estar cadastrada
+    # em "URIs de redirecionamento autorizados" da credencial OAuth 2.0 do Google.
+    # Nota: usamos WARNING porque este app não configura handler INFO no root logger.
+    logger.warning(
+        "Iniciando OAuth do Google | redirect_uri=%s | host=navegador:%s | OAUTH_REDIRECT_BASE_URL=%r",
+        redirect_uri,
+        request.headers.get("host"),
+        settings.OAUTH_REDIRECT_BASE_URL,
+    )
 
     return await oauth.google.authorize_redirect(request, redirect_uri)
 
