@@ -6,7 +6,9 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from jinja2 import Environment, FileSystemLoader
 from sqlalchemy.orm import Session
 
+from .. import models
 from ..dependencies import get_current_user, get_db
+from .auth import pwd_context
 
 router = APIRouter()
 
@@ -54,3 +56,72 @@ async def assinatura_page(request: Request, usuario=Depends(get_current_user)):
 async def seguranca_page(request: Request, usuario=Depends(get_current_user)):
     """Página de segurança / alteração de senha."""
     return render("seguranca.html", request, usuario=usuario)
+
+
+@router.post("/seguranca", response_class=HTMLResponse)
+async def seguranca_alterar_senha(
+    request: Request,
+    senha_atual: str = Form(...),
+    nova_senha: str = Form(...),
+    confirmar_senha: str = Form(...),
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(get_current_user),
+) -> HTMLResponse:
+    """Altera a senha do usuário logado com validação completa.
+
+    Valida que a conta possui senha local (não é Google OAuth), confere a senha
+    atual via bcrypt, exige novo valor com mínimo de 6 caracteres, confirmação
+    idêntica e diferente da atual — e então persiste o novo hash no banco.
+    """
+    # Contas criadas exclusivamente via Google OAuth não possuem senha local.
+    if not current_user.senha_hash:
+        return render(
+            "seguranca.html",
+            request,
+            usuario=current_user,
+            erro="Sua conta é vinculada ao Google. A alteração de senha deve ser feita na sua conta Google.",
+        )
+
+    if not pwd_context.verify(senha_atual, current_user.senha_hash):
+        return render(
+            "seguranca.html",
+            request,
+            usuario=current_user,
+            erro="Senha atual incorreta. Verifique e tente novamente.",
+        )
+
+    if len(nova_senha) < 6:
+        return render(
+            "seguranca.html",
+            request,
+            usuario=current_user,
+            erro="A nova senha deve ter pelo menos 6 caracteres.",
+        )
+
+    if nova_senha != confirmar_senha:
+        return render(
+            "seguranca.html",
+            request,
+            usuario=current_user,
+            erro="A confirmação não confere com a nova senha. Digite as duas senhas exatamente iguais.",
+        )
+
+    if nova_senha == senha_atual:
+        return render(
+            "seguranca.html",
+            request,
+            usuario=current_user,
+            erro="A nova senha deve ser diferente da senha atual.",
+        )
+
+    # Gera o hash bcrypt da nova senha e persiste no banco.
+    current_user.senha_hash = pwd_context.hash(nova_senha)
+    db.commit()
+    db.refresh(current_user)
+
+    return render(
+        "seguranca.html",
+        request,
+        usuario=current_user,
+        sucesso="Senha alterada com sucesso!",
+    )
