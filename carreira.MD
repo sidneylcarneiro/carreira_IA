@@ -69,6 +69,7 @@ carreira_IA/
 ├── carreira.MD                    ← Este documento
 ├── app/
 │   ├── main.py                    ← App FastAPI, rotas principais, montagem de routers/templates/static
+│   ├── template_utils.py          ← Config. centralizada do Jinja2 (jinja_env + render) com autoescape HTML/XML
 │   ├── config.py                  ← Settings (pydantic-settings), lê variáveis do .env
 │   ├── database.py                ← Engine SQLAlchemy + SessionLocal + Base
 │   ├── models.py                  ← Entidades ORM: Usuario, VagaAnalisada, CurriculoBase, CurriculoAdaptado
@@ -456,7 +457,7 @@ O arquivo `..clinerules` define regras estritas de engenharia. Status atual:
 |---|---|
 | Segredos fora do código; `.env` via pydantic-settings e no `.gitignore` | ✅ Implementado (`.env` não versionado) |
 | ORM SQLAlchemy (sem SQL bruto) | ✅ Implementado (todos os acessos usam ORM) |
-| Autoescape do Jinja2 contra XSS | ⛔ **Não habilitado** — os `Environment()` são criados sem `autoescape=True`; o Jinja2 **não** escapa HTML por padrão. Dados do usuário/IA renderizados com `{{ }}` são um risco de XSS em aberto |
+| Autoescape do Jinja2 contra XSS | ✅ **Implementado** — `app/template_utils.py` cria um único `Environment` com `autoescape=select_autoescape(["html", "xml"])` (Jinja2), escapando HTML/XML por padrão em todos os templates (páginas, fragmentos HTMX e PDFs). Dados de usuário/IA renderizados com `{{ }}` saem escapados |
 | Rate limiting nas rotas que disparam o DeepSeek | ⛔ **Ainda não implementado** — risco de custo excessivo |
 | Type hints no código Python | 🟡 Parcial (presente nas assinaturas de rotas, ausente em vários pontos) |
 | Ruff/Black | ⛔ Não configurado (sem `pyproject.toml`/`ruff.toml`) |
@@ -467,7 +468,7 @@ O arquivo `..clinerules` define regras estritas de engenharia. Status atual:
 **Observações adicionais de segurança:**
 - `https_only=False` no middleware de sessão (intencional para dev; usar `True` em produção atrás de HTTPS).
 - `OAUTH_DEBUG` deve ficar `false` em produção (expõe detalhes de erro em JSON).
-- **XSS:** o Jinja2 está configurado sem `autoescape=True` em todos os `Environment` (`main.py`, `auth.py`, `perfil.py`, `kanban.py`, `pdf_service.py`). Como dados da IA e do usuário são renderizados com `{{ }}`, recomenda-se ativar autoescape (ou aplicar `|e`/`escape` nos pontos de injeção de dados).
+- **XSS:** o Jinja2 é configurado **uma única vez** em `app/template_utils.py` (`jinja_env` + helper `render()`) com `autoescape=select_autoescape(["html", "xml"])`; `main.py`, `auth.py`, `perfil.py`, `kanban.py` e `pdf_service.py` consomem o mesmo ambiente. Todo dado de usuário/IA renderizado com `{{ }}` é escapado automaticamente (HTML/XML).
 - Não há proteção CSRF explícita (padrão de formulários server-side + `SameSite=Lax`); é um ponto a considerar em produção.
 - Não há paginação nas listagens (dashboard/kanban) — a query cresce conforme o acúmulo de vagas.
 
@@ -479,6 +480,9 @@ Branch `main` (única branch, local e remoto `origin`). Últimos commits (mais r
 
 | Data | Commit | Descrição |
 |---|---|---|
+| 2026-12-05 | `3714847` | refactor: centraliza templates jinja2 e habilita autoescape contra xss |
+| 2026-11-21 | `d7b7469` | docs: atualiza referencia de commit no carreira.MD |
+| 2026-11-21 | `3ad2922` | feat: implementa rota post de seguranca para troca de senha |
 | 2026-11-21 | `4d87c53` | feat: gera currículo adaptado e carta de apresentação em PDFs separados |
 | 2026-11-21 | `5a12cf3` | style: melhora responsividade do dashboard e remove quebra de linha nos botões |
 | 2026-11-21 | `eec2f4c` | feat: adiciona quadro kanban sincronizado com o dashboard |
@@ -503,12 +507,12 @@ Branch `main` (única branch, local e remoto `origin`). Últimos commits (mais r
 3. **🟠 Botão "Comprar +10 Créditos" sem backend:** `assinatura.html` tem apenas visual; não há rota de compra/recarga. O saldo de créditos só pode ser *consumido* — não há como aumentar além dos 10 iniciais.
 4. **🟠 Sem validação de schema da IA:** respostas do DeepSeek são salvas como JSON sem validação Pydantic. Variações de formato do modelo podem quebrar templates e PDFs.
 5. **🟠 Rate limiting inexistente:** sem proteção contra abuso/custo nas rotas que chamam a DeepSeek.
-6. **🟡 Duplicação do helper `render` e de `env` Jinja2:** `main.py`, `auth.py`, `perfil.py` e `kanban.py` criam seu próprio `Environment`/`render()`. Fatorar em módulo comum simplificaria a manutenção.
+6. ~~**🟡 Duplicação do helper `render` e de `env` Jinja2:** `main.py`, `auth.py`, `perfil.py` e `kanban.py` criam seu próprio `Environment`/`render()`. Fatorar em módulo comum simplificaria a manutenção.~~ → ✅ **Resolvido:** centralizado em `app/template_utils.py` (módulo único `jinja_env` + helper `render()` com `status_code`), consumido por `main.py`, `auth.py`, `perfil.py`, `kanban.py` e `pdf_service.py` (que usa `jinja_env.get_template("pdf/...")`).
 7. **🟡 Sem migrations:** `create_all` não evolui schemas existentes; mudanças em tabelas exigem drop/recriação ou introdução de Alembic.
 8. **🟡 Arquivo `sistema_gestao_carreira.txt` vazio** no raiz (placeholder/resquício).
 9. **🟡 Sem paginação** em dashboard/kanban.
 10. **🟡 Frontend depende de CDN:** Tailwind/HTMX/Alpine/SortableJS via CDN — sem build step, mas requer internet no browser do usuário final.
-11. **🟠 Autoescape XSS desabilitado:** nenhum `Environment` Jinja2 do projeto é criado com `autoescape=True`; dados oriundos da IA e dos formulários são renderizados diretamente com `{{ }}`.
+11. ~~**🟠 Autoescape XSS desabilitado:** nenhum `Environment` Jinja2 do projeto é criado com `autoescape=True`; dados oriundos da IA e dos formulários são renderizados diretamente com `{{ }}`.~~ → ✅ **Resolvido:** `autoescape=select_autoescape(["html", "xml"])` habilitado no `Environment` centralizado em `app/template_utils.py` (válido para páginas, fragmentos HTMX e templates de PDF).
 
 ---
 
@@ -518,7 +522,7 @@ Branch `main` (única branch, local e remoto `origin`). Últimos commits (mais r
 - **CI/CD ausente:** sem `.github/workflows` versionados.
 - **Testes ausentes:** sem `pytest`, sem testes de integração.
 - **Qualidade de código parcial:** sem Ruff/Black, type hints incompletos.
-- **Segurança incompleta:** autoescape do Jinja2 não habilitado (`autoescape=True` ausente nos `Environment`), rate limiting inexistente, CSRF e hardening de produção pendentes.
+- **Segurança incompleta:** autoescape do Jinja2 **habilitado** (✅ — centralizado em `app/template_utils.py` com `select_autoescape(["html", "xml"])`); ainda pendentes: rate limiting, CSRF e hardening de produção.
 - **Monetização pendente:** assinatura/compra de créditos (botão estático).
 - **Admin/backoffice inexistente:** não há painel administrativo, gestão de usuários ou controle de créditos.
 
@@ -543,9 +547,9 @@ Branch `main` (única branch, local e remoto `origin`). Últimos commits (mais r
 10. Edição manual do currículo estruturado (hoje é apenas leitura).
 11. Histórico de versões do currículo base (hoje o novo substitui silenciosamente o anterior).
 12. Painel admin/backoffice.
-13. Melhorias de arquitetura: centralizar templates/env Jinja2, revisar `https_only`, CSRF, e preparar deploy em nuvem (proxy reverso/HTTPS/S3 para estáticos).
+13. Melhorias de arquitetura: ~~centralizar templates/env Jinja2~~ ✅ **concluído** (ver `app/template_utils.py`); revisar `https_only`, CSRF e preparar deploy em nuvem (proxy reverso/HTTPS/S3 para estáticos).
 
 ---
 
-*Documento gerado em 12/05/2026 a partir da análise do repositório `carreira_IA` (branch `main`, commit `3ad2922`). Atualize este arquivo sempre que o sistema evoluir.*
+*Documento gerado em 12/05/2026 a partir da análise do repositório `carreira_IA` (branch `main`, commit `3714847` — refactor da centralização de templates Jinja2 com autoescape). Atualize este arquivo sempre que o sistema evoluir.*
 
