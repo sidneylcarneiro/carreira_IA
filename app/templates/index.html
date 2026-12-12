@@ -27,6 +27,7 @@
         hx-post="/analisar-vaga"
         hx-target="#resultado"
         hx-swap="innerHTML"
+        hx-disabled-elt="find button[type='submit']"
         class="space-y-4"
     >
         <!-- Campo único: texto puro ou código HTML da vaga -->
@@ -40,7 +41,7 @@
                 rows="12"
                 required
                 class="w-full px-3 py-2 font-mono text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                placeholder="Cole aqui o texto completo da descrição da vaga ou o código HTML da página (Inspecionar > Copiar > Copiar elemento)."
+                placeholder="Cole aqui o texto completo da descrição da vaga ou o código HTML da página (F12 > Inspecionar > Copiar > HTML interno / Copiar elemento)."
             ></textarea>
             <p class="mt-1 text-xs text-gray-500">
                 Pode colar o <strong>texto puro</strong> da vaga ou o <strong>código HTML</strong> da página.
@@ -52,9 +53,16 @@
 
         <button
             type="submit"
-            class="w-full bg-blue-600 text-white py-2 px-4 rounded-md hover:bg-blue-700 transition-colors"
+            class="w-full bg-blue-600 text-white py-2 px-4 rounded-md hover:bg-blue-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
         >
-            Analisar Vaga com IA (1 crédito de vaga)
+            <span class="btn-lbl-padrao">Analisar Vaga com IA (1 crédito de vaga)</span>
+            <span class="btn-lbl-carregando items-center justify-center gap-2" role="status">
+                <svg class="animate-spin h-4 w-4" fill="none" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                    <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                </svg>
+                Analisando vaga com IA...
+            </span>
         </button>
     </form>
 
@@ -93,18 +101,18 @@
         <!-- GIF tutorial -->
         <img
             src="/static/img/tutorial-copiar-html.gif"
-            alt="Tutorial de como copiar o HTML da vaga"
+            alt="Tutorial de como copiar o texto ou o HTML da vaga"
             class="w-full h-auto max-h-[60vh] object-contain rounded-lg border border-gray-200 shadow-sm bg-white"
         >
 
-        <!-- Resumo rápido em 4 passos -->
+        <!-- Resumo rápido em 5 passos -->
         <div class="mt-5">
-            <h3 class="text-sm font-semibold text-gray-700 mb-2">Resumo rápido em 4 passos:</h3>
+            <h3 class="text-sm font-semibold text-gray-700 mb-2">Resumo rápido em 5 passos:</h3>
             <ol class="list-decimal list-inside space-y-1.5 text-sm text-gray-600">
-                <li><strong>Opção texto:</strong> selecione a descrição da vaga na página e copie (Ctrl+C / Cmd+C);</li>
-                <li><strong>Opção HTML:</strong> clique com o botão direito na página e escolha <strong>Inspecionar</strong>;</li>
-                <li>Clique com o botão direito na tag <strong>&lt;html&gt;</strong> no topo;</li>
-                <li>Vá em <strong>Copiar &gt; Copiar elemento</strong>;</li>
+                <li><strong>Opção texto:</strong> clique com o botão direito na página da vaga, escolha <strong>Selecionar tudo</strong> (ou <code>Ctrl+A</code>) e <strong>Copiar</strong> (<code>Ctrl+C</code>);</li>
+                <li><strong>Opção HTML (se o site bloquear a cópia de texto):</strong> aperte <strong>F12</strong> (ou botão direito &gt; <strong>Inspecionar</strong>);</li>
+                <li>Clique com o botão direito na tag <strong>&lt;html&gt;</strong> (ou <code>&lt;body&gt;</code>) no inspetor;</li>
+                <li>Vá em <strong>Copiar &gt; HTML interno</strong> (ou <strong>Copiar elemento</strong>);</li>
                 <li><strong>Cole aqui</strong> na caixa de texto — texto puro e HTML são aceitos.</li>
             </ol>
         </div>

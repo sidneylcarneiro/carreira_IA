@@ -1,3 +1,4 @@
+import html
 import httpx
 import json
 import re
@@ -76,21 +77,99 @@ async def _chamar_deepseek(
         raise Exception(f"Erro inesperado ao chamar o DeepSeek: {str(e)}")
 
 
-def sanitizar_conteudo_vaga(texto: str) -> str:
-    """Higieniza levemente o conteúdo colado (texto puro ou código HTML) antes do envio à IA.
+# Tags semânticas usadas para detectar se o conteúdo colado é HTML (e não texto puro).
+_TAGS_HTML = re.compile(
+    r"<\s*(?:html|body|div|p|h[1-6]|ul|ol|li|section|article|main|aside|header|footer"
+    r"|span|strong|b|em|i|a|table|thead|tbody|tr|td|th|script|style|svg|nav|form|label)\b",
+    re.IGNORECASE,
+)
 
-    Quando o conteúdo contém tags HTML, remove blocos ``<script>...</script>``,
-    ``<style>...</style>`` e comentários ``<!-- ... -->`` via regex simples da
-    biblioteca padrão (``re``) — reduzindo ruído e tokens de entrada sem destruir
-    a estrutura semântica nem o texto visível da vaga. Texto puro (sem ``<``)
-    passa apenas por ``strip``, preservando integralmente o conteúdo.
+
+def _eh_html(texto: str) -> bool:
+    """Detecta se o conteúdo colado parece código HTML (contém tags semânticas conhecidas)."""
+    return bool(_TAGS_HTML.search(texto))
+
+
+def sanitizar_conteudo_vaga(texto: str) -> str:
+    """Higieniza o conteúdo colado (texto puro ou código HTML) antes do envio à IA.
+
+    Para **texto puro** (sem tags HTML), apenas os espaços das extremidades são
+    removidos e o conteúdo é preservado integralmente.
+
+    Para **código HTML bruto** (ex.: documento completo copiado via "Copiar elemento"):
+    - se existir tag ``<body>``, extrai apenas o conteúdo interno (descarta o
+      ``<head>`` inteiro, ``<!DOCTYPE>`` e metadados);
+    - remove blocos não textuais ``<script>``, ``<style>``, ``<svg>``,
+      ``<noscript>``, ``<iframe>``, ``<head>``, ``<template>`` e comentários
+      ``<!-- ... -->``;
+    - remove tags autossuficientes não textuais (``<link>``, ``<meta>``, ``<img>``,
+      ``<input>`` etc.);
+    - remove atributos de todas as tags restantes (ex.: ``<div class=... data-x=...>``
+      vira ``<div>``), preservando a estrutura semântica (``<h1>``-``<h6>``, ``<p>``,
+      ``<ul>``, ``<li>``, ``<div>``, ``<section>``) e todo o texto visível;
+    - normaliza espaços/quebras em excesso e decodifica entidades HTML para
+      economizar tokens de entrada.
     """
     texto = (texto or "").strip()
-    if "<" not in texto:
+    if not texto or not _eh_html(texto):
         return texto
+
+    # 1. Remove comentários HTML (podem aparecer em qualquer lugar)
     texto = re.sub(r"<!--.*?-->", "", texto, flags=re.DOTALL)
-    texto = re.sub(r"<script[^>]*>.*?</script>", "", texto, flags=re.DOTALL | re.IGNORECASE)
-    texto = re.sub(r"<style[^>]*>.*?</style>", "", texto, flags=re.DOTALL | re.IGNORECASE)
+
+    # 2. Se houver <body>, descarta <head>/doctype e foca apenas no conteúdo visível
+    corpo = re.search(r"<body[^>]*>(.*?)</body\s*>", texto, flags=re.DOTALL | re.IGNORECASE)
+    if corpo:
+        texto = corpo.group(1)
+    else:
+        # Sem <body>: remove doctype, prologs XML e o bloco <head> inteiro
+        texto = re.sub(r"<!DOCTYPE[^>]*>", "", texto, flags=re.IGNORECASE)
+        texto = re.sub(r"<\?.*?\?>", "", texto, flags=re.DOTALL)
+        texto = re.sub(r"<head[^>]*>.*?</head\s*>", "", texto, flags=re.DOTALL | re.IGNORECASE)
+
+    # 3. Remove blocos não textuais emparelhados
+    for tag in ("script", "style", "svg", "noscript", "iframe", "head", "template"):
+        texto = re.sub(
+            rf"<\s*{tag}\b[^>]*>.*?</\s*{tag}\s*>",
+            "",
+            texto,
+            flags=re.DOTALL | re.IGNORECASE,
+        )
+
+    # 4. Remove tags não textuais autossuficientes / restos sem fechamento
+    texto = re.sub(
+        r"<\s*(?:link|meta|img|input|hr|source|track|area|col|embed|param|iframe)\b[^>]*/?>",
+        "",
+        texto,
+        flags=re.IGNORECASE,
+    )
+
+    # 5. Remove atributos de todas as tags restantes: <div class="x" data-y="1"> → <div>
+    texto = re.sub(
+        r"<\s*(/?)\s*([a-zA-Z][a-zA-Z0-9]*)[^>]*?>",
+        lambda m: f"<{m.group(1)}{m.group(2).lower()}>",
+        texto,
+        flags=re.IGNORECASE,
+    )
+
+    # 6. <br> vira quebra de linha (inline comum em HTML de vagas)
+    texto = re.sub(r"<\s*br\s*/?>", "\n", texto, flags=re.IGNORECASE)
+
+    # 7. Insere quebra de linha após fechamento de blocos (legibilidade/hierarquia)
+    texto = re.sub(
+        r"</(p|div|section|article|main|li|h[1-6]|ul|ol|table|tr)>",
+        r"</\1>\n",
+        texto,
+        flags=re.IGNORECASE,
+    )
+
+    # 8. Normaliza espaços excedentes e decodifica entidades HTML (&amp; → &)
+    texto = html.unescape(texto)
+    texto = texto.replace("\xa0", " ")
+    texto = re.sub(r"[ \t\r]+", " ", texto)
+    texto = re.sub(r" *\n *", "\n", texto)
+    texto = re.sub(r"\n{3,}", "\n\n", texto)
+    texto = re.sub(r" +", " ", texto)
     return texto.strip()
 
 
@@ -100,9 +179,10 @@ async def analisar_vaga_com_ia(texto_vaga: str) -> dict:
     no formato JSON especificado para ATS e currículo ideal.
 
     O conteúdo pode ser **texto puro** copiado da página ou **código HTML bruto**
-    (ex.: Inspecionar > Copiar > Copiar elemento). Antes do envio à API é aplicada
-    a higienização leve de ``sanitizar_conteudo_vaga`` (remoção de ``<script>``,
-    ``<style>`` e comentários HTML — texto puro passa intacto).
+    (ex.: Inspecionar > Copiar > HTML interno / Copiar elemento). Antes do envio à
+    API é aplicada a higienização de ``sanitizar_conteudo_vaga`` (extrai o conteúdo
+    do ``<body>``, descarta ``<head>``/metadados, remove ``<script>``/``<style>``/
+    ``<svg>``/``<noscript>``/comentários e limpa atributos — texto puro passa intacto).
     """
     system_prompt = """
     Atue como um Especialista em Recrutamento e ATS (Sistema de Rastreamento de Candidatos).

@@ -10,7 +10,16 @@
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
     <!-- Tailwind CSS (CDN) -->
     <script src="https://cdn.tailwindcss.com"></script>
-    <style>[x-cloak] { display: none !important; }</style>
+    <style>
+        [x-cloak] { display: none !important; }
+        /* Proteção contra clique duplo nos formulários HTMX que disparam a IA:
+           enquanto a requisição está em andamento (.htmx-request no <form>),
+           desativa visualmente o botão e troca o rótulo por um spinner. */
+        .btn-lbl-carregando { display: none; }
+        form.htmx-request button[type="submit"] { opacity: .6; cursor: not-allowed; }
+        form.htmx-request .btn-lbl-padrao { display: none; }
+        form.htmx-request .btn-lbl-carregando { display: inline-flex; }
+    </style>
     {% block head %}{% endblock %}
 </head>
 <body class="bg-gray-100 min-h-screen">
