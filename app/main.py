@@ -10,8 +10,7 @@ from app.config import settings
 from app.database import Base, engine
 from app import models
 from app.dependencies import get_db, get_current_user, NotAuthenticatedError
-from app.services.deepseek_service import analisar_vaga_com_ia, estruturar_curriculo_base, adaptar_curriculo
-from app.services.scraper_service import extrair_texto_da_url, ScraperError
+from app.services.deepseek_service import analisar_vaga_com_ia, estruturar_curriculo_base, adaptar_curriculo, sanitizar_conteudo_vaga
 from app.services.file_service import extrair_texto_de_arquivo
 from app.services import pdf_service
 from app.routers import auth, perfil, kanban
@@ -132,23 +131,28 @@ async def analisar_vaga(
     request: Request,
     db: Session = Depends(get_db),
     usuario=Depends(get_current_user),
-    vaga_texto: str = Form(None),
-    vaga_url: str = Form(None),
+    texto_vaga: str = Form(None),
 ):
     """
-    Recebe o texto ou a URL da vaga, debita 1 crédito de vaga, analisa com a IA
-    e salva a vaga analisada. Retorna o fragmento resultado.html via HTMX.
+    Recebe o conteúdo colado pelo usuário (texto puro ou código HTML bruto da vaga),
+    aplica uma higienização leve, valida os dados antes de debitar o crédito,
+    analisa com a IA e salva a vaga analisada. Retorna o fragmento resultado.html via HTMX.
     """
     try:
-        url_original = None
-        # Decide a fonte do texto: URL raspada ou texto colado
-        if vaga_url:
-            texto_vaga = await extrair_texto_da_url(vaga_url)
-            url_original = vaga_url
-        elif vaga_texto:
-            texto_vaga = vaga_texto
-        else:
-            raise ValueError("Nenhum conteúdo foi informado. Cole o texto ou informe a URL da vaga.")
+        # Mantém o texto bruto colado (como o usuário colou) para texto_original.
+        texto_original = (texto_vaga or "").strip()
+
+        # Higienização leve: remove <script>/<style>/comentários HTML quando o
+        # conteúdo colado for código HTML (texto puro passa intacto).
+        texto_limpo = sanitizar_conteudo_vaga(texto_original)
+
+        # Valida tamanho mínimo ANTES de debitar o crédito do usuário.
+        if len(texto_limpo) < 30:
+            return render("resultado.html", request, sucesso=False, usuario=usuario,
+                          mensagem=(
+                              "Conteúdo muito curto ou vazio. Cole o texto completo da vaga "
+                              "ou o código HTML da página (mínimo de 30 caracteres)."
+                          ))
 
         # Verifica e debita 1 crédito de vaga
         if usuario.creditos_vaga < 1:
@@ -158,13 +162,13 @@ async def analisar_vaga(
         db.commit()
 
         try:
-            resultado_analise = await analisar_vaga_com_ia(texto_vaga)
+            resultado_analise = await analisar_vaga_com_ia(texto_limpo)
 
             vaga = models.VagaAnalisada(
                 id_usuario=usuario.id,
                 vaga_data=resultado_analise,
-                url_original=url_original,
-                texto_original=texto_vaga,
+                url_original=None,
+                texto_original=texto_original,
             )
             db.add(vaga)
             db.commit()
@@ -176,12 +180,6 @@ async def analisar_vaga(
             usuario.creditos_vaga += 1
             db.commit()
             raise
-    except ScraperError as e:
-        return render("resultado.html", request, sucesso=False, usuario=usuario, mensagem=(
-            f"Não foi possível extrair o conteúdo da URL informada. {str(e)} "
-            "O site pode estar fora do ar ou bloquear acessos automáticos. "
-            "Para esta vaga, tente usar a opção 'Colar Texto' com o conteúdo da descrição."
-        ))
     except Exception as e:
         return render("resultado.html", request, sucesso=False, usuario=usuario,
                       mensagem=f"Erro ao analisar a vaga: {str(e)}")

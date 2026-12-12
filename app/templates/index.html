@@ -9,15 +9,15 @@
             type="button"
             onclick="abrirModalAjuda()"
             class="group relative flex items-center justify-center w-7 h-7 rounded-full border border-gray-300 text-gray-500 hover:text-blue-600 hover:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-colors"
-            aria-label="Como copiar o HTML da vaga?"
-            title="Como copiar o HTML da vaga?"
+            aria-label="Como copiar o conteúdo da vaga?"
+            title="Como copiar o conteúdo da vaga?"
         >
             <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true">
                 <path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-8-3a1 1 0 00-.867.5 1 1 0 11-1.731-1A3 3 0 1113 8a3 3 0 01-2 2.83V11a1 1 0 11-2 0v-1a1 1 0 011-1 1 1 0 100-2zm0 8a1 1 0 100-2 1 1 0 000 2z" clip-rule="evenodd"></path>
             </svg>
             <!-- Tooltip -->
             <span class="absolute top-full left-1/2 -translate-x-1/2 mt-2 w-max max-w-[200px] px-2 py-1 text-xs text-white bg-gray-800 rounded-md opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-30">
-                Como copiar o HTML da vaga?
+                Como copiar o conteúdo da vaga?
             </span>
         </button>
     </div>
@@ -29,46 +29,25 @@
         hx-swap="innerHTML"
         class="space-y-4"
     >
-        <!-- Abas para escolher entre URL ou texto -->
-        <div class="flex space-x-2 mb-4" role="tablist" aria-label="Origem da vaga">
-            <label class="flex-1 cursor-pointer">
-                <input type="radio" name="modo" value="url" class="peer sr-only" checked onchange="toggleModoVaga('url')">
-                <span class="block text-center py-2 px-4 rounded-md text-sm font-medium bg-gray-200 text-gray-700 peer-checked:bg-blue-600 peer-checked:text-white transition-colors">
-                    Colar URL
-                </span>
+        <!-- Campo único: texto puro ou código HTML da vaga -->
+        <div>
+            <label for="texto_vaga" class="block text-sm font-medium text-gray-700 mb-1">
+                Texto ou HTML da Vaga:
             </label>
-            <label class="flex-1 cursor-pointer">
-                <input type="radio" name="modo" value="texto" class="peer sr-only" onchange="toggleModoVaga('texto')">
-                <span class="block text-center py-2 px-4 rounded-md text-sm font-medium bg-gray-200 text-gray-700 peer-checked:bg-blue-600 peer-checked:text-white transition-colors">
-                    Colar Texto
-                </span>
-            </label>
-        </div>
-
-        <!-- Campo de URL (aba "Colar URL") -->
-        <div id="campo_url">
-            <label for="vaga_url" class="block text-sm font-medium text-gray-700 mb-1">URL da Vaga:</label>
-            <input
-                type="url"
-                id="vaga_url"
-                name="vaga_url"
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                placeholder="https://exemplo.com.br/vagas/desenvolvedor-python"
-            >
-            <p class="mt-1 text-xs text-gray-500">Informe o link da página da vaga. O conteúdo será extraído automaticamente.</p>
-        </div>
-
-        <!-- Campo de texto (aba "Colar Texto") -->
-        <div id="campo_texto" class="hidden">
-            <label for="vaga_texto" class="block text-sm font-medium text-gray-700 mb-1">Texto da Vaga:</label>
             <textarea
-                id="vaga_texto"
-                name="vaga_texto"
-                rows="8"
-                disabled
-                class="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                placeholder="Cole aqui o texto completo da descrição da vaga..."
+                id="texto_vaga"
+                name="texto_vaga"
+                rows="12"
+                required
+                class="w-full px-3 py-2 font-mono text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
+                placeholder="Cole aqui o texto completo da descrição da vaga ou o código HTML da página (Inspecionar > Copiar > Copiar elemento)."
             ></textarea>
+            <p class="mt-1 text-xs text-gray-500">
+                Pode colar o <strong>texto puro</strong> da vaga ou o <strong>código HTML</strong> da página.
+                Blocos <code class="text-xs bg-gray-100 px-1 rounded">&lt;script&gt;</code> e
+                <code class="text-xs bg-gray-100 px-1 rounded">&lt;style&gt;</code> são removidos
+                automaticamente antes da análise.
+            </p>
         </div>
 
         <button
@@ -122,10 +101,11 @@
         <div class="mt-5">
             <h3 class="text-sm font-semibold text-gray-700 mb-2">Resumo rápido em 4 passos:</h3>
             <ol class="list-decimal list-inside space-y-1.5 text-sm text-gray-600">
-                <li>Clique com o botão direito na página da vaga e escolha <strong>Inspecionar</strong>;</li>
+                <li><strong>Opção texto:</strong> selecione a descrição da vaga na página e copie (Ctrl+C / Cmd+C);</li>
+                <li><strong>Opção HTML:</strong> clique com o botão direito na página e escolha <strong>Inspecionar</strong>;</li>
                 <li>Clique com o botão direito na tag <strong>&lt;html&gt;</strong> no topo;</li>
                 <li>Vá em <strong>Copiar &gt; Copiar elemento</strong>;</li>
-                <li><strong>Cole aqui</strong> na caixa de texto.</li>
+                <li><strong>Cole aqui</strong> na caixa de texto — texto puro e HTML são aceitos.</li>
             </ol>
         </div>
 
@@ -142,31 +122,6 @@
     </div>
 </div>
 <script>
-    // Alterna entre as abas "Colar Texto" e "Colar URL", garantindo que
-    // apenas o campo ativo seja enviado no formulário (o campo inativo é desabilitado).
-    function toggleModoVaga(modo) {
-        const campoTexto = document.getElementById('campo_texto');
-        const campoUrl = document.getElementById('campo_url');
-        const textarea = document.getElementById('vaga_texto');
-        const inputUrl = document.getElementById('vaga_url');
-
-        if (modo === 'texto') {
-            campoTexto.classList.remove('hidden');
-            campoUrl.classList.add('hidden');
-            textarea.disabled = false;
-            textarea.required = true;
-            inputUrl.disabled = true;
-            inputUrl.required = false;
-        } else {
-            campoTexto.classList.add('hidden');
-            campoUrl.classList.remove('hidden');
-            textarea.disabled = true;
-            textarea.required = false;
-            inputUrl.disabled = false;
-            inputUrl.required = true;
-        }
-    }
-
     // Modal de ajuda — controle de visibilidade com JavaScript nativo
     // (sem dependência do Alpine.js para este modal)
     function abrirModalAjuda() {

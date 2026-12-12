@@ -1,5 +1,6 @@
 import httpx
 import json
+import re
 from pydantic import BaseModel, ValidationError
 from ..config import settings
 from ..schemas.ia_schemas import (
@@ -75,15 +76,42 @@ async def _chamar_deepseek(
         raise Exception(f"Erro inesperado ao chamar o DeepSeek: {str(e)}")
 
 
+def sanitizar_conteudo_vaga(texto: str) -> str:
+    """Higieniza levemente o conteúdo colado (texto puro ou código HTML) antes do envio à IA.
+
+    Quando o conteúdo contém tags HTML, remove blocos ``<script>...</script>``,
+    ``<style>...</style>`` e comentários ``<!-- ... -->`` via regex simples da
+    biblioteca padrão (``re``) — reduzindo ruído e tokens de entrada sem destruir
+    a estrutura semântica nem o texto visível da vaga. Texto puro (sem ``<``)
+    passa apenas por ``strip``, preservando integralmente o conteúdo.
+    """
+    texto = (texto or "").strip()
+    if "<" not in texto:
+        return texto
+    texto = re.sub(r"<!--.*?-->", "", texto, flags=re.DOTALL)
+    texto = re.sub(r"<script[^>]*>.*?</script>", "", texto, flags=re.DOTALL | re.IGNORECASE)
+    texto = re.sub(r"<style[^>]*>.*?</style>", "", texto, flags=re.DOTALL | re.IGNORECASE)
+    return texto.strip()
+
+
 async def analisar_vaga_com_ia(texto_vaga: str) -> dict:
     """
-    Analisa o texto de uma vaga usando a API do DeepSeek, extraindo dados estruturados
+    Analisa o conteúdo de uma vaga usando a API do DeepSeek, extraindo dados estruturados
     no formato JSON especificado para ATS e currículo ideal.
+
+    O conteúdo pode ser **texto puro** copiado da página ou **código HTML bruto**
+    (ex.: Inspecionar > Copiar > Copiar elemento). Antes do envio à API é aplicada
+    a higienização leve de ``sanitizar_conteudo_vaga`` (remoção de ``<script>``,
+    ``<style>`` e comentários HTML — texto puro passa intacto).
     """
     system_prompt = """
     Atue como um Especialista em Recrutamento e ATS (Sistema de Rastreamento de Candidatos).
     Você deve retornar APENAS um JSON válido, sem nenhum texto adicional, comentário ou explicação.
-    Ignore quaisquer ruídos no texto da vaga (como menus, propagandas, links, etc.).
+    O conteúdo enviado pode ser TEXTO PURO copiado da página da vaga ou CÓDIGO HTML BRUTO
+    (por exemplo, obtido via "Inspecionar > Copiar > Copiar elemento" no navegador).
+    Se o conteúdo for HTML, IGNORE completamente as marcações, nomes de tags e atributos:
+    leia apenas o texto visível de títulos, parágrafos e listas.
+    Ignore também quaisquer ruídos (menus, propagandas, links, banners, cabeçalhos de site etc.).
     Extraia os dados da vaga respeitando exatamente a seguinte estrutura JSON:
     {
       "vaga": {
@@ -105,7 +133,7 @@ async def analisar_vaga_com_ia(texto_vaga: str) -> dict:
       }
     }
     """
-    return await _chamar_deepseek(system_prompt, texto_vaga, schema=VagaAnalisadaSchema)
+    return await _chamar_deepseek(system_prompt, sanitizar_conteudo_vaga(texto_vaga), schema=VagaAnalisadaSchema)
 
 
 async def estruturar_curriculo_base(texto: str) -> dict:
