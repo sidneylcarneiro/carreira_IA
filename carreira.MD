@@ -28,7 +28,6 @@ O projeto nasceu para **substituir um sistema legado** e ser deployado em **nuve
 | **Frontend** | HTML5, TailwindCSS (CDN), HTMX 1.9, Alpine.js 3, Jinja2 |
 | **Extras frontend** | SortableJS (drag & drop do Kanban), JS vanilla |
 | **Autenticação** | Sessão por cookie (Starlette SessionMiddleware), login local (bcrypt via passlib) + Google OAuth (Authlib) |
-| **Extração de URL** | API pública do **Jina Reader** (`https://r.jina.ai/<url>`) |
 | **Leitura de arquivos** | PyPDF2, python-docx |
 | **Geração de PDF** | WeasyPrint (renderiza templates Jinja2 em HTML → PDF) |
 | **Infra / Deploy** | Docker, Docker Compose, GitHub Actions (previsto, ainda não implementado) |
@@ -48,7 +47,7 @@ Navegador (HTMX/Tailwind/Alpine)
         ▼
    FastAPI (app/main.py)
    ├── Routers: auth, perfil, kanban  (+ rotas principais no main.py)
-   ├── Services: deepseek, scraper, file, pdf
+   ├── Services: deepseek, file, pdf
    ├── Models (SQLAlchemy) → PostgreSQL
    └── Templates Jinja2 (HTML) → respostas parciais/substituições via HTMX
 ```
@@ -82,8 +81,7 @@ carreira_IA/
 │   │   ├── perfil.py              ← Perfil, Assinatura, Segurança (GETs)
 │   │   └── kanban.py              ← Quadro Kanban (CRUD de status de vaga)
 │   ├── services/
-│   │   ├── deepseek_service.py    ← Chamadas à API do DeepSeek (JSON prompts)
-│   │   ├── scraper_service.py     ← Extração de texto de URL via Jina Reader
+│   │   ├── deepseek_service.py    ← Chamadas à API do DeepSeek (JSON prompts; suporta texto puro ou HTML colado)
 │   │   ├── file_service.py        ← Extração de texto de PDF/DOCX/TXT
 │   │   └── pdf_service.py         ← Geração dos PDFs (WeasyPrint + templates pdf/)
 │   ├── templates/                 ← Templates Jinja2 (páginas + fragmentos HTMX)
@@ -126,7 +124,7 @@ Definido em `app/models.py`. As tabelas são criadas automaticamente no startup 
 | `id` | Integer PK | |
 | `id_usuario` | Integer FK → `usuario.id` | indexado |
 | `vaga_data` | JSON | Resultado estruturado da IA (schema abaixo) |
-| `url_original` | String(500) | nullable |
+| `url_original` | String(500) | nullable — permanece no schema por compatibilidade histórica; as novas análises (texto/HTML colado) gravam `NULL` |
 | `texto_original` | Text | nullable — texto bruto usado na análise |
 | `status_kanban` | String | nullable. Valores: `candidatado`, `entrevista`, `nao_selecionado`, `contratado`. `NULL` = fora do quadro |
 | `data_criacao` | DateTime(tz) | |
@@ -234,7 +232,7 @@ Definido em `app/models.py`. As tabelas são criadas automaticamente no startup 
 ## 7. Fluxos de Negócio
 
 ### 7.1 Análise de Vaga (`POST /analisar-vaga`)
-1. Usuário informa **URL** (extração automática via Jina Reader) **ou** **texto colado** (formulário da página `/` com HTMX).
+1. Usuário **cola o conteúdo da vaga** na única caixa de texto do formulário da página `/` (HTMX) — aceita **texto puro** ou **código HTML bruto** (ex.: Inspecionar > Copiar elemento). Se for HTML, uma **higienização leve** (`sanitizar_conteudo_vaga`, regex via `re`) remove blocos `<script>`, `<style>` e comentários HTML, reduzindo ruído/tokens sem perder estrutura; o conteúdo limpo é então enviado à DeepSeek, que extrai os dados da vaga tanto de texto corrido quanto de HTML bruto.
 2. Verifica e debita **1 crédito de vaga** (`usuario.creditos_vaga`).
 3. Chama `analisar_vaga_com_ia(texto)` → retorna o JSON estruturado (`vaga_data`).
 4. Salva em `VagaAnalisada` (id_usuario, vaga_data, url_original, texto_original).
@@ -267,7 +265,7 @@ Definido em `app/models.py`. As tabelas são criadas automaticamente no startup 
 
 ### 7.5 Dashboard (`GET /dashboard`)
 - Lista as vagas analisadas do usuário (mais recentes primeiro).
-- Para cada vaga mostra: título, empresa, data de análise, link da vaga original, badge/etapa do Kanban e ações (Ver Análise, Gerar CV / Ver CV, CV PDF, Carta PDF, botão `+ Kanban`).
+- Para cada vaga mostra: título, empresa, data de análise, link da vaga original (**renderizado apenas quando `url_original` existe** — análises antigas via URL; as novas análises gravam `NULL`), badge/etapa do Kanban e ações (Ver Análise, Gerar CV / Ver CV, CV PDF, Carta PDF, botão `+ Kanban`).
 
 ### 7.6 Quadro Kanban (`GET /kanban` e POSTs)
 - 4 etapas: `candidatado`, `entrevista`, `nao_selecionado`, `contratado` (com cores Tailwind e rótulos).
@@ -301,7 +299,6 @@ Definido em `app/models.py`. As tabelas são criadas automaticamente no startup 
 | Integração | Uso | Observações |
 |---|---|---|
 | **DeepSeek API** (`https://api.deepseek.com/v1/chat/completions`) | Análise de vaga, estruturação de currículo, adaptação de currículo | Modelo `deepseek-chat`; chave em `DEEPSEEK_API_KEY`; timeout 60s; parse de JSON estrito com **validação/normalização Pydantic** (`app/schemas/ia_schemas.py`) — falhas de parse ou de contrato viram exception e reembolsam o crédito |
-| **Jina Reader** (`https://r.jina.ai/<url>`) | Extração do texto da vaga a partir de URL | Contorna JS e bloqueios devolvendo Markdown; timeout 30s; segue redirects; User-Agent de navegador |
 | **Google OAuth** (Authlib) | Login social | Requer `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` cadastrados no Google Cloud Console |
 | **CDNs frontend** | HTMX, Tailwind, Alpine, SortableJS | Servidos via CDN (unpkg/jspm/cdn.jsdelivr/cdn.tailwindcss.com) — **requer internet no browser** |
 
@@ -317,7 +314,7 @@ Definido em `app/models.py`. As tabelas são criadas automaticamente no startup 
 | GET | `/curriculo` | Página Meu Currículo (envio + base salvo) | ✅ | — |
 | GET | `/dashboard` | Dashboard de vagas | ✅ | — |
 | GET | `/vagas/{vaga_id}` | Detalhe da análise da vaga | ✅ (ownership) | — |
-| POST | `/analisar-vaga` | Analisa vaga (URL ou texto) via HTMX | ✅ | 1 vaga |
+| POST | `/analisar-vaga` | Analisa vaga (texto puro ou HTML colado) via HTMX | ✅ | 1 vaga |
 | POST | `/upload-curriculo` | Estrutura currículo (arquivo ou texto) | ✅ | 1 currículo |
 | POST | `/gerar-adaptacao/{vaga_id}` | Gera currículo adaptado + carta | ✅ | 1 adaptação |
 | GET | `/baixar-curriculo/{id}` | Download PDF do currículo | ✅ (ownership) | — |
@@ -365,14 +362,12 @@ Definido em `app/models.py`. As tabelas são criadas automaticamente no startup 
 
 ### `deepseek_service.py`
 - `_chamar_deepseek(system_prompt, user_content, schema=None)`: POST para `/v1/chat/completions`, extrai `choices[0].message.content`, faz `json.loads` e, quando `schema` (Pydantic) é informado, valida/normaliza o dict com `model_validate` → `model_dump`. Levanta exceptions descritivas para erro HTTP, JSON inválido, campo faltante ou **contrato inválido** (`ValidationError` → `ValueError`).
-- `analisar_vaga_com_ia(texto)`: prompt ATS → JSON `vaga_data` **validado por `VagaAnalisadaSchema`**.
+- `sanitizar_conteudo_vaga(texto)`: higienização leve com regex da biblioteca padrão (`re`) — remove blocos `<script>`, `<style>` e comentários HTML quando o conteúdo é HTML, reduzindo ruído/tokens sem destruir estrutura; texto puro passa intacto.
+- `analisar_vaga_com_ia(texto)`: aceita **texto puro ou código HTML bruto colado** (aplica `sanitizar_conteudo_vaga` internamente antes do envio); prompt ATS instrui a ignorar marcações HTML/atributos → JSON `vaga_data` **validado por `VagaAnalisadaSchema`**.
 - `estruturar_curriculo_base(texto)`: prompt estruturador → JSON currículo base **validado por `CurriculoEstruturadoSchema`**.
 - `adaptar_curriculo(curriculo_json, vaga_json)`: prompt com **regras de não-invenção** → `{curriculo_adaptado, carta_apresentacao}` **validado por `AdaptacaoResultadoSchema`** (carta não pode ser vazia).
 
 > **✅ Validação Pydantic integrada:** os retornos JSON da IA são validados e normalizados via `app/schemas/ia_schemas.py` **antes** de serem persistidos nas colunas JSON e renderizados nos templates. O `model_dump()` retorna dicionários puros (compatíveis com SQLAlchemy JSON e com o chamador em `app/main.py`). Campos opcionais recebem defaults seguros (`None` → `""` ou `[]`); desvios estruturais de chaves/tipos levantam `ValueError` descritivo, acionando o **reembolso automático de créditos** nas rotas. A exceção de contrato é lançada como `ValueError` (não como `ValidationError`) propositalmente, para manter o contrato público do serviço simples.
-
-### `scraper_service.py`
-- `extrair_texto_da_url(url)`: valida esquema http/https, monta `https://r.jina.ai/{url}`, trata status HTTP, timeout e falha de rede com `ScraperError` (mensagens amigáveis exibidas ao usuário).
 
 ### `file_service.py`
 - `extrair_texto_de_arquivo(nome_arquivo, data)`: roteia por extensão (`pdf` → PyPDF2, `docx` → python-docx, `txt` → decodificação utf-8). Formato não suportado → `ValueError`.
@@ -390,7 +385,7 @@ Definido em `app/models.py`. As tabelas são criadas automaticamente no startup 
 
 | Template | Página | Características |
 |---|---|---|
-| `index.html` | Analisar Vaga | Abas URL/Texto (JS vanilla), modal de ajuda com GIF tutorial (`tutorial-copiar-html.gif`), form HTMX → `#resultado` |
+| `index.html` | Analisar Vaga | Campo único de texto/HTML colado (sem abas URL/Texto), modal de ajuda com GIF tutorial (`tutorial-copiar-html.gif`), form HTMX → `#resultado` |
 | `resultado.html` | Fragmento HTMX | Sucesso (dados da vaga + currículo ideal) ou erro; atualiza `#creditos_vaga` OOB |
 | `curriculo.html` | Meu Currículo | Envio de arquivo ou texto (HTMX) + exibição do currículo base atual |
 | `curriculo_resultado.html` | Fragmento HTMX | Resumo do currículo estruturado; atualiza `#creditos_curriculo` OOB |
@@ -484,6 +479,7 @@ Branch `main` (única branch, local e remoto `origin`). Últimos commits (mais r
 
 | Data | Commit | Descrição |
 |---|---|---|
+| 2026-12-12 | `0030b02` | refactor: remove extracao por url e unifica analise por texto ou html |
 | 2026-12-12 | `44a893c` | feat: adiciona validação pydantic para retornos json da ia |
 | 2026-12-12 | `05c7b80` | chore: remove arquivo residual vazio (`sistema_gestao_carreira.txt`) |
 | 2026-12-05 | `3714847` | refactor: centraliza templates jinja2 e habilita autoescape contra xss |
@@ -557,5 +553,5 @@ Branch `main` (única branch, local e remoto `origin`). Últimos commits (mais r
 
 ---
 
-*Documento gerado em 12/12/2026 a partir da análise do repositório `carreira_IA` (branch `main`, commit `44a893c` — validação Pydantic dos retornos JSON da DeepSeek, com remoção do arquivo residual `sistema_gestao_carreira.txt`). Atualize este arquivo sempre que o sistema evoluir.*
+*Documento gerado em 12/12/2026 a partir da análise do repositório `carreira_IA` (branch `main`, commit `0030b02` — `refactor: remove extracao por url e unifica analise por texto ou html`). Atualize este arquivo sempre que o sistema evoluir.*
 
