@@ -11,7 +11,6 @@ para que ``import app.main`` não exija a biblioteca nem as libs de sistema
 import re
 import unicodedata
 from datetime import date
-from typing import Any
 
 from ..template_utils import jinja_env
 
