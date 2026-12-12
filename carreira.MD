@@ -74,6 +74,9 @@ carreira_IA/
 │   ├── database.py                ← Engine SQLAlchemy + SessionLocal + Base
 │   ├── models.py                  ← Entidades ORM: Usuario, VagaAnalisada, CurriculoBase, CurriculoAdaptado
 │   ├── dependencies.py            ← get_db, get_current_user, NotAuthenticatedError
+│   ├── schemas/
+│   │   ├── __init__.py            ← Re-exporta os schemas do domínio
+│   │   └── ia_schemas.py          ← Schemas Pydantic (v2) dos retornos JSON da IA (contratos da §5.5)
 │   ├── routers/
 │   │   ├── auth.py                ← Login/registro/logout + Google OAuth
 │   │   ├── perfil.py              ← Perfil, Assinatura, Segurança (GETs)
@@ -93,7 +96,6 @@ carreira_IA/
 ├── docker-compose.yml             ← Orquestração (db postgres:15 + web)
 ├── Dockerfile                     ← Imagem python:3.11-slim com deps do WeasyPrint
 ├── requirements.txt               ← Dependências Python
-├── sistema_gestao_carreira.txt    ← ⚠️ Arquivo vazio (resquício/placeholder)
 └── test_import.py                 ← Smoke test de importação da app
 ```
 
@@ -202,7 +204,9 @@ Definido em `app/models.py`. As tabelas são criadas automaticamente no startup 
 }
 ```
 
-> **⚠️ Sensibilidade a mudanças:** os templates (`resultado.html`, `vaga_detalhe.html`, `adaptacao_detalhe.html`, PDFs) acessam os campos JSON diretamente por nome. Qualquer mudança de schema nos prompts do DeepSeek **quebra a UI**. Sempre altere prompts + templates em conjunto.
+> **✅ Validação por schema:** os retornos JSON do DeepSeek são validados e normalizados via **Pydantic v2** (`app/schemas/ia_schemas.py` → `model_validate` → `model_dump`) **antes** da persistência e renderização. Se o modelo desviar do contrato, a chamada falha com `ValueError` descritivo e o crédito é reembolsado automaticamente (fluxo das rotas em `app/main.py`).
+>
+> **⚠️ Sensibilidade a mudanças:** os templates (`resultado.html`, `vaga_detalhe.html`, `adaptacao_detalhe.html`, PDFs) acessam os campos JSON diretamente por nome. **Regra de ouro:** schemas e templates devem permanecer rigorosamente sincronizados — altere prompts + schemas + templates sempre em conjunto.
 
 ---
 
@@ -296,7 +300,7 @@ Definido em `app/models.py`. As tabelas são criadas automaticamente no startup 
 
 | Integração | Uso | Observações |
 |---|---|---|
-| **DeepSeek API** (`https://api.deepseek.com/v1/chat/completions`) | Análise de vaga, estruturação de currículo, adaptação de currículo | Modelo `deepseek-chat`; chave em `DEEPSEEK_API_KEY`; timeout 60s; parse de JSON estrito (falhas de parse viram exception e reembolsam o crédito) |
+| **DeepSeek API** (`https://api.deepseek.com/v1/chat/completions`) | Análise de vaga, estruturação de currículo, adaptação de currículo | Modelo `deepseek-chat`; chave em `DEEPSEEK_API_KEY`; timeout 60s; parse de JSON estrito com **validação/normalização Pydantic** (`app/schemas/ia_schemas.py`) — falhas de parse ou de contrato viram exception e reembolsam o crédito |
 | **Jina Reader** (`https://r.jina.ai/<url>`) | Extração do texto da vaga a partir de URL | Contorna JS e bloqueios devolvendo Markdown; timeout 30s; segue redirects; User-Agent de navegador |
 | **Google OAuth** (Authlib) | Login social | Requer `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` cadastrados no Google Cloud Console |
 | **CDNs frontend** | HTMX, Tailwind, Alpine, SortableJS | Servidos via CDN (unpkg/jspm/cdn.jsdelivr/cdn.tailwindcss.com) — **requer internet no browser** |
@@ -360,12 +364,12 @@ Definido em `app/models.py`. As tabelas são criadas automaticamente no startup 
 ## 11. Camada de Serviços
 
 ### `deepseek_service.py`
-- `_chamar_deepseek(system_prompt, user_content)`: POST para `/v1/chat/completions`, extrai `choices[0].message.content` e faz `json.loads`. Levanta exceptions descritivas para erro HTTP, JSON inválido ou campo faltante.
-- `analisar_vaga_com_ia(texto)`: prompt ATS → JSON `vaga_data`.
-- `estruturar_curriculo_base(texto)`: prompt estruturador → JSON currículo base.
-- `adaptar_curriculo(curriculo_json, vaga_json)`: prompt com **regras de não-invenção** → `{curriculo_adaptado, carta_apresentacao}`.
+- `_chamar_deepseek(system_prompt, user_content, schema=None)`: POST para `/v1/chat/completions`, extrai `choices[0].message.content`, faz `json.loads` e, quando `schema` (Pydantic) é informado, valida/normaliza o dict com `model_validate` → `model_dump`. Levanta exceptions descritivas para erro HTTP, JSON inválido, campo faltante ou **contrato inválido** (`ValidationError` → `ValueError`).
+- `analisar_vaga_com_ia(texto)`: prompt ATS → JSON `vaga_data` **validado por `VagaAnalisadaSchema`**.
+- `estruturar_curriculo_base(texto)`: prompt estruturador → JSON currículo base **validado por `CurriculoEstruturadoSchema`**.
+- `adaptar_curriculo(curriculo_json, vaga_json)`: prompt com **regras de não-invenção** → `{curriculo_adaptado, carta_apresentacao}` **validado por `AdaptacaoResultadoSchema`** (carta não pode ser vazia).
 
-> **⚠️ Sem schema Pydantic/validação estrita:** o JSON da IA é salvo e acessado diretamente. Se o modelo desviar do formato, a UI pode quebrar (ex.: `resultado.vaga.empresa` pode gerar erro em template). Uma evolução natural é validar com Pydantic.
+> **✅ Validação Pydantic integrada:** os retornos JSON da IA são validados e normalizados via `app/schemas/ia_schemas.py` **antes** de serem persistidos nas colunas JSON e renderizados nos templates. O `model_dump()` retorna dicionários puros (compatíveis com SQLAlchemy JSON e com o chamador em `app/main.py`). Campos opcionais recebem defaults seguros (`None` → `""` ou `[]`); desvios estruturais de chaves/tipos levantam `ValueError` descritivo, acionando o **reembolso automático de créditos** nas rotas. A exceção de contrato é lançada como `ValueError` (não como `ValidationError`) propositalmente, para manter o contrato público do serviço simples.
 
 ### `scraper_service.py`
 - `extrair_texto_da_url(url)`: valida esquema http/https, monta `https://r.jina.ai/{url}`, trata status HTTP, timeout e falha de rede com `ScraperError` (mensagens amigáveis exibidas ao usuário).
@@ -480,6 +484,8 @@ Branch `main` (única branch, local e remoto `origin`). Últimos commits (mais r
 
 | Data | Commit | Descrição |
 |---|---|---|
+| 2026-12-12 | `44a893c` | feat: adiciona validação pydantic para retornos json da ia |
+| 2026-12-12 | `05c7b80` | chore: remove arquivo residual vazio (`sistema_gestao_carreira.txt`) |
 | 2026-12-05 | `3714847` | refactor: centraliza templates jinja2 e habilita autoescape contra xss |
 | 2026-11-21 | `d7b7469` | docs: atualiza referencia de commit no carreira.MD |
 | 2026-11-21 | `3ad2922` | feat: implementa rota post de seguranca para troca de senha |
@@ -505,11 +511,11 @@ Branch `main` (única branch, local e remoto `origin`). Últimos commits (mais r
 1. ~~**🔴 Formulário de troca de senha quebrado:** `seguranca.html` fazia `POST /seguranca`, mas só existia `GET /seguranca` em `app/routers/perfil.py` → **405 Method Not Allowed**.~~ → ✅ **Resolvido:** `POST /seguranca` implementado em `app/routers/perfil.py` (valida senha atual via `pwd_context.verify`, min. 6 caracteres, confirmação idêntica e senha diferente da atual; persiste o novo hash bcrypt e exibe feedback de sucesso/erro na própria página).
 2. **🔴 WeasyPrint ausente no `.venv` local:** `from weasyprint import HTML` falha no ambiente virtual local (funciona no container Docker, que instala libs de sistema). Para rodar local é preciso instalar a dependência e as libs nativas (pango/cairo/gdk-pixbuf).
 3. **🟠 Botão "Comprar +10 Créditos" sem backend:** `assinatura.html` tem apenas visual; não há rota de compra/recarga. O saldo de créditos só pode ser *consumido* — não há como aumentar além dos 10 iniciais.
-4. **🟠 Sem validação de schema da IA:** respostas do DeepSeek são salvas como JSON sem validação Pydantic. Variações de formato do modelo podem quebrar templates e PDFs.
+4. ~~**🟠 Sem validação de schema da IA:** respostas do DeepSeek são salvas como JSON sem validação Pydantic. Variações de formato do modelo podem quebrar templates e PDFs.~~ → ✅ **Resolvido:** schemas Pydantic v2 criados em `app/schemas/ia_schemas.py` e integrados em `_chamar_deepseek` (`VagaAnalisadaSchema`, `CurriculoEstruturadoSchema`, `AdaptacaoResultadoSchema`). O JSON é validado/normalizado (`model_validate` → `model_dump`) antes da persistência; desvios de contrato levantam `ValueError` e acionam o reembolso automático de crédito nas rotas.
 5. **🟠 Rate limiting inexistente:** sem proteção contra abuso/custo nas rotas que chamam a DeepSeek.
 6. ~~**🟡 Duplicação do helper `render` e de `env` Jinja2:** `main.py`, `auth.py`, `perfil.py` e `kanban.py` criam seu próprio `Environment`/`render()`. Fatorar em módulo comum simplificaria a manutenção.~~ → ✅ **Resolvido:** centralizado em `app/template_utils.py` (módulo único `jinja_env` + helper `render()` com `status_code`), consumido por `main.py`, `auth.py`, `perfil.py`, `kanban.py` e `pdf_service.py` (que usa `jinja_env.get_template("pdf/...")`).
 7. **🟡 Sem migrations:** `create_all` não evolui schemas existentes; mudanças em tabelas exigem drop/recriação ou introdução de Alembic.
-8. **🟡 Arquivo `sistema_gestao_carreira.txt` vazio** no raiz (placeholder/resquício).
+8. ~~**🟡 Arquivo `sistema_gestao_carreira.txt` vazio** no raiz (placeholder/resquício).~~ → ✅ **Resolvido:** arquivo removido do repositório (`chore: remove arquivo residual vazio`).
 9. **🟡 Sem paginação** em dashboard/kanban.
 10. **🟡 Frontend depende de CDN:** Tailwind/HTMX/Alpine/SortableJS via CDN — sem build step, mas requer internet no browser do usuário final.
 11. ~~**🟠 Autoescape XSS desabilitado:** nenhum `Environment` Jinja2 do projeto é criado com `autoescape=True`; dados oriundos da IA e dos formulários são renderizados diretamente com `{{ }}`.~~ → ✅ **Resolvido:** `autoescape=select_autoescape(["html", "xml"])` habilitado no `Environment` centralizado em `app/template_utils.py` (válido para páginas, fragmentos HTMX e templates de PDF).
@@ -533,7 +539,7 @@ Branch `main` (única branch, local e remoto `origin`). Últimos commits (mais r
 **Curto prazo (correções críticas):**
 1. ~~Implementar `POST /seguranca` (troca de senha) ou esconder o formulário~~ → ✅ **Concluído:** rota `POST /seguranca` implementada e funcional em `app/routers/perfil.py`.
 2. Documentar/viabilizar o ambiente local com WeasyPrint (instalar libs e dependência; ou rodar exclusivamente via Docker).
-3. Introduzir validação Pydantic para os JSONs da IA (com fallback/retry se o modelo desviar do schema).
+3. ~~Introduzir validação Pydantic para os JSONs da IA (com fallback/retry se o modelo desviar do schema).~~ → ✅ **Concluído:** schemas em `app/schemas/ia_schemas.py` validam e normalizam os retornos do DeepSeek (campos opcionais com defaults seguros); desvios estruturais levantam `ValueError` e acionam o reembolso automático de crédito nas rotas.
 
 **Médio prazo (robustez e escala):**
 4. Criar suite `pytest` (unitário: services/JSON; integração: endpoints com Postgres efêmero via Docker).
@@ -551,5 +557,5 @@ Branch `main` (única branch, local e remoto `origin`). Últimos commits (mais r
 
 ---
 
-*Documento gerado em 12/05/2026 a partir da análise do repositório `carreira_IA` (branch `main`, commit `3714847` — refactor da centralização de templates Jinja2 com autoescape). Atualize este arquivo sempre que o sistema evoluir.*
+*Documento gerado em 12/12/2026 a partir da análise do repositório `carreira_IA` (branch `main`, commit `44a893c` — validação Pydantic dos retornos JSON da DeepSeek, com remoção do arquivo residual `sistema_gestao_carreira.txt`). Atualize este arquivo sempre que o sistema evoluir.*
 
