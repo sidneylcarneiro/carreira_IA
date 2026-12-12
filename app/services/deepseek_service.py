@@ -1,10 +1,28 @@
 import httpx
 import json
+from pydantic import BaseModel, ValidationError
 from ..config import settings
+from ..schemas.ia_schemas import (
+    AdaptacaoResultadoSchema,
+    CurriculoEstruturadoSchema,
+    VagaAnalisadaSchema,
+)
 
 
-async def _chamar_deepseek(system_prompt: str, user_content: str) -> dict:
-    """Chama a API do DeepSeek e retorna o conteúdo JSON extraído da resposta."""
+async def _chamar_deepseek(
+    system_prompt: str,
+    user_content: str,
+    schema: type[BaseModel] | None = None,
+) -> dict:
+    """Chama a API do DeepSeek e retorna o conteúdo JSON extraído da resposta.
+
+    Quando ``schema`` (Pydantic) é informado, o dicionário resultante do
+    ``json.loads`` é validado e normalizado via ``model_validate`` /
+    ``model_dump`` antes de ser retornado — garantindo que o JSON persistido nas
+    colunas do banco e renderizado nos templates obedeça sempre o contrato da
+    Seção 5.5 do ``carreira.MD``. Desvios de contrato levantam ``ValueError``,
+    o que ativa o reembolso automático de créditos nas rotas de ``app/main.py``.
+    """
     api_key = settings.DEEPSEEK_API_KEY
     if not api_key:
         raise ValueError("DEEPSEEK_API_KEY não está configurada nas definições do projeto")
@@ -33,8 +51,20 @@ async def _chamar_deepseek(system_prompt: str, user_content: str) -> dict:
 
             # Parse do JSON retornado pela IA
             resultado = json.loads(content)
+
+            # Valida e normaliza o retorno contra o schema Pydantic do contrato.
+            # Falhas de contrato viram ValidationError -> ValueError (reembolso).
+            if schema is not None:
+                validated = schema.model_validate(resultado)
+                resultado = validated.model_dump()
+
             return resultado
 
+    except ValidationError as e:
+        raise ValueError(
+            "A resposta da IA não seguiu o formato esperado. Nenhuma alteração foi "
+            "salva e o crédito utilizado foi reembolsado. Tente novamente."
+        ) from e
     except httpx.HTTPStatusError as e:
         raise Exception(f"Falha na requisição à API do DeepSeek: Status {e.response.status_code} - {str(e)}")
     except json.JSONDecodeError as e:
@@ -75,7 +105,7 @@ async def analisar_vaga_com_ia(texto_vaga: str) -> dict:
       }
     }
     """
-    return await _chamar_deepseek(system_prompt, texto_vaga)
+    return await _chamar_deepseek(system_prompt, texto_vaga, schema=VagaAnalisadaSchema)
 
 
 async def estruturar_curriculo_base(texto: str) -> dict:
@@ -111,7 +141,7 @@ async def estruturar_curriculo_base(texto: str) -> dict:
     - NÃO invente informações. Se um campo não estiver no texto, use null ou lista vazia.
     - Mantenha os dados exatamente como aparecem no currículo.
     """
-    return await _chamar_deepseek(system_prompt, texto)
+    return await _chamar_deepseek(system_prompt, texto, schema=CurriculoEstruturadoSchema)
 
 
 async def adaptar_curriculo(curriculo_json: dict, vaga_json: dict) -> dict:
@@ -156,5 +186,5 @@ async def adaptar_curriculo(curriculo_json: dict, vaga_json: dict) -> dict:
         "VAGA (dados da vaga):\n"
         f"{json.dumps(vaga_json, ensure_ascii=False, indent=2)}"
     )
-    return await _chamar_deepseek(system_prompt, user_content)
+    return await _chamar_deepseek(system_prompt, user_content, schema=AdaptacaoResultadoSchema)
 

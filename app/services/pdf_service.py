@@ -3,14 +3,34 @@
 Gera PDFs separados para o Currículo Adaptado e para a Carta de Apresentação,
 renderizando templates Jinja2 (em app/templates/pdf/) e convertendo o HTML para
 bytes PDF usando o WeasyPrint.
+
+O WeasyPrint é importado **sob demanda** (dentro das funções que geram PDFs)
+para que ``import app.main`` não exija a biblioteca nem as libs de sistema
+(pango/cairo/gdk-pixbuf) em ambientes que não geram PDF — ex.: venv local.
 """
 import re
 import unicodedata
 from datetime import date
-
-from weasyprint import HTML
+from typing import Any
 
 from ..template_utils import jinja_env
+
+
+def _importar_weasyprint() -> type:
+    """Importa o WeasyPrint sob demanda e devolve o tipo ``HTML``.
+
+    Raises:
+        RuntimeError: se o WeasyPrint não estiver instalado no ambiente.
+    """
+    try:
+        from weasyprint import HTML
+    except ModuleNotFoundError as exc:  # pragma: no cover — ambiente sem lib nativa
+        raise RuntimeError(
+            "WeasyPrint não está instalado neste ambiente. Instale com "
+            "`pip install weasyprint` e as bibliotecas de sistema "
+            "(pango/cairo/gdk-pixbuf) para gerar PDFs."
+        ) from exc
+    return HTML
 
 
 def _slugify(texto: str, default: str = "documento") -> str:
@@ -36,7 +56,7 @@ def _vaga_da_empresa(vaga_data: dict) -> str:
         return ""
 
 
-def _paragrafos(texto: str):
+def _paragrafos(texto: str) -> list[str]:
     """Divide o texto em parágrafos, respeitando quebras de parágrafo (linha em branco)."""
     texto = (texto or "").strip()
     if not texto:
@@ -50,6 +70,7 @@ def gerar_pdf_curriculo(curriculo_json: dict, usuario, vaga_data: dict) -> bytes
     """Renderiza o template do currículo adaptado e retorna os bytes do PDF."""
     template = jinja_env.get_template("pdf/curriculo_pdf.html")
     html = template.render(dados=curriculo_json or {})
+    HTML = _importar_weasyprint()
     return HTML(string=html).write_pdf()
 
 
@@ -64,6 +85,7 @@ def gerar_pdf_carta(carta_texto: str, usuario, vaga_data: dict) -> bytes:
         vaga=vaga,
         data_atual=data_atual,
     )
+    HTML = _importar_weasyprint()
     return HTML(string=html).write_pdf()
 
 
