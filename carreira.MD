@@ -232,7 +232,7 @@ Definido em `app/models.py`. As tabelas são criadas automaticamente no startup 
 ## 7. Fluxos de Negócio
 
 ### 7.1 Análise de Vaga (`POST /analisar-vaga`)
-1. Usuário **cola o conteúdo da vaga** na única caixa de texto do formulário da página `/` (HTMX) — aceita **texto puro** ou **código HTML bruto** (ex.: Inspecionar > Copiar elemento). Se for HTML, uma **higienização leve** (`sanitizar_conteudo_vaga`, regex via `re`) remove blocos `<script>`, `<style>` e comentários HTML, reduzindo ruído/tokens sem perder estrutura; o conteúdo limpo é então enviado à DeepSeek, que extrai os dados da vaga tanto de texto corrido quanto de HTML bruto.
+1. Usuário **cola o conteúdo da vaga** na única caixa de texto do formulário da página `/` (HTMX) — aceita **texto puro** ou **código HTML bruto** (ex.: F12 > Inspecionar > Copiar > HTML interno / Copiar elemento). Se for HTML, uma **higienização leve** (`sanitizar_conteudo_vaga`, stdlib `re` + `html`) extrai apenas o conteúdo do `<body>` (descartando `<head>`, `<script>`, `<style>`, `<svg>`, `<noscript>`, comentários e atributos HTML), reduzindo ruído/tokens sem perder estrutura; o conteúdo limpo é então enviado à DeepSeek, que extrai os dados da vaga tanto de texto corrido quanto de HTML bruto.
 2. Verifica e debita **1 crédito de vaga** (`usuario.creditos_vaga`).
 3. Chama `analisar_vaga_com_ia(texto)` → retorna o JSON estruturado (`vaga_data`).
 4. Salva em `VagaAnalisada` (id_usuario, vaga_data, url_original, texto_original).
@@ -362,7 +362,7 @@ Definido em `app/models.py`. As tabelas são criadas automaticamente no startup 
 
 ### `deepseek_service.py`
 - `_chamar_deepseek(system_prompt, user_content, schema=None)`: POST para `/v1/chat/completions`, extrai `choices[0].message.content`, faz `json.loads` e, quando `schema` (Pydantic) é informado, valida/normaliza o dict com `model_validate` → `model_dump`. Levanta exceptions descritivas para erro HTTP, JSON inválido, campo faltante ou **contrato inválido** (`ValidationError` → `ValueError`).
-- `sanitizar_conteudo_vaga(texto)`: higienização leve com regex da biblioteca padrão (`re`) — remove blocos `<script>`, `<style>` e comentários HTML quando o conteúdo é HTML, reduzindo ruído/tokens sem destruir estrutura; texto puro passa intacto.
+- `sanitizar_conteudo_vaga(texto)`: sanitização com stdlib (`re` + `html`) — se o conteúdo for HTML, extrai apenas o conteúdo do `<body>` (descarta `<head>`/`<!DOCTYPE>`), remove blocos `<script>`, `<style>`, `<svg>`, `<noscript>`, `<iframe>`, `<template>`, comentários e tags não textuais (`<link>`, `<meta>`, `<img>`, `<input>`, ...), limpa atributos (`<div class=... data-x=...>` → `<div>`) preservando a hierarquia (`<h1>`-`<h6>`, `<p>`, `<ul>`, `<li>`, `<div>`, `<section>`) e normaliza espaços/entidades HTML para economizar tokens; texto puro passa intacto.
 - `analisar_vaga_com_ia(texto)`: aceita **texto puro ou código HTML bruto colado** (aplica `sanitizar_conteudo_vaga` internamente antes do envio); prompt ATS instrui a ignorar marcações HTML/atributos → JSON `vaga_data` **validado por `VagaAnalisadaSchema`**.
 - `estruturar_curriculo_base(texto)`: prompt estruturador → JSON currículo base **validado por `CurriculoEstruturadoSchema`**.
 - `adaptar_curriculo(curriculo_json, vaga_json)`: prompt com **regras de não-invenção** → `{curriculo_adaptado, carta_apresentacao}` **validado por `AdaptacaoResultadoSchema`** (carta não pode ser vazia).
@@ -381,13 +381,13 @@ Definido em `app/models.py`. As tabelas são criadas automaticamente no startup 
 
 ## 12. Frontend (Templates)
 
-**Base:** `base.html` — nav bar com avatar/dropdown (Alpine.js), saldo de créditos (3 badges com `id` para `hx-swap-oob`), links para Analisar Vaga, Meu Currículo, Dashboard e Kanban.
+**Base:** `base.html` — nav bar com avatar/dropdown (Alpine.js), saldo de créditos (3 badges com `id` para `hx-swap-oob`), links para Analisar Vaga, Meu Currículo, Dashboard e Kanban. Também define o **CSS compartilhado de proteção contra clique duplo**: enquanto um `<form>` HTMX está com `.htmx-request`, o botão de submit é desativado visualmente e o rótulo original é trocado pelo rótulo de carregamento (`.btn-lbl-carregando`).
 
 | Template | Página | Características |
 |---|---|---|
-| `index.html` | Analisar Vaga | Campo único de texto/HTML colado (sem abas URL/Texto), modal de ajuda com GIF tutorial (`tutorial-copiar-html.gif`), form HTMX → `#resultado` |
+| `index.html` | Analisar Vaga | Campo único de texto/HTML colado (sem abas URL/Texto), **botão protegido contra clique duplo** (`hx-disabled-elt` + spinner `Analisando vaga com IA...` durante a requisição HTMX), modal de ajuda com GIF tutorial (`tutorial-copiar-html.gif`) e passos atualizados (Ctrl+A/Ctrl+C ou F12 > Copiar), form HTMX → `#resultado` |
 | `resultado.html` | Fragmento HTMX | Sucesso (dados da vaga + currículo ideal) ou erro; atualiza `#creditos_vaga` OOB |
-| `curriculo.html` | Meu Currículo | Envio de arquivo ou texto (HTMX) + exibição do currículo base atual |
+| `curriculo.html` | Meu Currículo | Envio de arquivo ou texto (HTMX com proteção contra clique duplo via `hx-disabled-elt` + loading) + exibição do currículo base atual |
 | `curriculo_resultado.html` | Fragmento HTMX | Resumo do currículo estruturado; atualiza `#creditos_curriculo` OOB |
 | `dashboard.html` | Dashboard | Responsivo (grid desktop / card mobile); ações por vaga; botão Kanban (HTMX) |
 | `vaga_detalhe.html` | Detalhe da Análise | Cultura, atividades, requisitos, dicas ATS |
@@ -479,6 +479,7 @@ Branch `main` (única branch, local e remoto `origin`). Últimos commits (mais r
 
 | Data | Commit | Descrição |
 |---|---|---|
+| 2026-12-12 | `2c56752` | fix: bloqueia botao durante analise htmx e aprimora sanitizacao de html |
 | 2026-12-12 | `0030b02` | refactor: remove extracao por url e unifica analise por texto ou html |
 | 2026-12-12 | `44a893c` | feat: adiciona validação pydantic para retornos json da ia |
 | 2026-12-12 | `05c7b80` | chore: remove arquivo residual vazio (`sistema_gestao_carreira.txt`) |
@@ -553,5 +554,5 @@ Branch `main` (única branch, local e remoto `origin`). Últimos commits (mais r
 
 ---
 
-*Documento gerado em 12/12/2026 a partir da análise do repositório `carreira_IA` (branch `main`, commit `0030b02` — `refactor: remove extracao por url e unifica analise por texto ou html`). Atualize este arquivo sempre que o sistema evoluir.*
+*Documento gerado em 12/12/2026 a partir da análise do repositório `carreira_IA` (branch `main`, commit `2c56752` — `fix: bloqueia botao durante analise htmx e aprimora sanitizacao de html`). Atualize este arquivo sempre que o sistema evoluir.*
 
